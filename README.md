@@ -30,7 +30,7 @@ pip install -e /path/to/live_voice_bridge
 
 ### Option B — From GitHub
 ```bash
-pip install git+https://github.com/YOUR_ORG/live-voice-bridge.git
+pip install git+https://github.com/sadman128/live-voice-bridge.git
 ```
 
 ### Option C — With Optional Extras
