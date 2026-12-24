@@ -42,14 +42,14 @@ async def main() -> None:
 
     end_call = ToolDef(
         name="end_call",
-        description="End the call after saying goodbye.",
+        description="End the voice session after saying a brief goodbye.",
         parameters={
             "type": "OBJECT",
             "properties": {
-                "outcome": {"type": "STRING", "enum": ["confirmed", "cancelled", "pending"]},
-                "requests": {"type": "ARRAY", "items": {"type": "STRING"}},
+                "reason": {"type": "STRING", "description": "Short reason for ending the session."},
+                "summary": {"type": "STRING", "description": "Brief summary of the conversation."},
             },
-            "required": ["outcome", "requests"],
+            "required": ["reason"],
         },
     )
 

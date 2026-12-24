@@ -40,13 +40,10 @@ END_CALL_TOOL = ToolDef(
     parameters={
         "type": "OBJECT",
         "properties": {
-            "outcome": {
-                "type": "STRING",
-                "enum": ["confirmed", "cancelled", "pending", "wrong_number", "no_response"],
-            },
-            "requests": {"type": "ARRAY", "items": {"type": "STRING"}},
+            "reason": {"type": "STRING", "description": "Short reason for ending the call."},
+            "summary": {"type": "STRING", "description": "Brief summary of the conversation."},
         },
-        "required": ["outcome", "requests"],
+        "required": ["reason"],
     },
 )
 
