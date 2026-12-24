@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "live-voice-bridge"
+version = "0.1.0"
+description = "Reusable, transport-agnostic real-time AI voice bridge module for Python."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "TriZync" }]
+keywords = ["voice", "ai", "realtime", "gemini-live", "asterisk", "audiosocket", "telephony"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Typing :: Typed",
+]
+dependencies = [
+    "google-genai>=1.10.0",
+    "numpy>=2.0.0",
+    "python-dotenv>=1.0.0",
+]
+
+[project.optional-dependencies]
+mic = ["sounddevice>=0.5.0"]
+api = ["fastapi>=0.115.0", "uvicorn[standard]>=0.30.0", "httpx>=0.27.0"]
+dev = ["pytest>=8.0.0"]
+
+[tool.setuptools.packages.find]
+include = ["live_voice_bridge*"]
+
+[tool.setuptools.package-data]
+live_voice_bridge = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
