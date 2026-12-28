@@ -27,7 +27,11 @@ class TestConfigValidation(unittest.TestCase):
     def test_invalid_vad_config(self) -> None:
         with self.assertRaises(ValueError):
             VadConfig(silence_duration_ms=-1)
-        self.assertEqual(VadConfig(silence_duration_ms=0).silence_duration_ms, 0)
+        with self.assertRaises(ValueError):
+            VadConfig(prefix_padding_ms=-1)
+        self.assertEqual(VadConfig(silence_duration_ms=0, prefix_padding_ms=0).silence_duration_ms, 0)
+        self.assertFalse(VadConfig().high_start_sensitivity)
+        self.assertEqual(VadConfig().prefix_padding_ms, 200)
 
     def test_invalid_session_config(self) -> None:
         with self.assertRaises(ValueError):
@@ -42,6 +46,8 @@ class TestConfigValidation(unittest.TestCase):
             SessionConfig(max_silence_nudges=-1)
         with self.assertRaises(ValueError):
             SessionConfig(silence_energy_threshold=-10)
+        with self.assertRaises(ValueError):
+            SessionConfig(highpass_cutoff_hz=-5.0)
 
     def test_from_env_defaults_and_overrides(self) -> None:
         with patch.dict(os.environ, {}, clear=True):
@@ -63,6 +69,9 @@ class TestConfigValidation(unittest.TestCase):
             "PACE_OUTPUT": "false",
             "THINKING_MINIMAL": "0",
             "VAD_HIGH_END_SENSITIVITY": "no",
+            "VAD_HIGH_START_SENSITIVITY": "true",
+            "VAD_PREFIX_PADDING_MS": "300",
+            "HIGHPASS_CUTOFF_HZ": "120.5",
         }
         with patch.dict(os.environ, env, clear=True):
             cfg = SessionConfig.from_env()
@@ -76,6 +85,9 @@ class TestConfigValidation(unittest.TestCase):
             self.assertFalse(cfg.pace_output)
             self.assertFalse(cfg.thinking_minimal)
             self.assertFalse(cfg.vad.high_end_sensitivity)
+            self.assertTrue(cfg.vad.high_start_sensitivity)
+            self.assertEqual(cfg.vad.prefix_padding_ms, 300)
+            self.assertEqual(cfg.highpass_cutoff_hz, 120.5)
 
     def test_from_env_invalid_values(self) -> None:
         with patch.dict(os.environ, {"INPUT_SAMPLE_RATE": "not_an_int"}, clear=True):

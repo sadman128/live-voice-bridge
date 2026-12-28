@@ -73,10 +73,14 @@ class AudioFormat:
 class VadConfig:
     silence_duration_ms: int = 250
     high_end_sensitivity: bool = True
+    high_start_sensitivity: bool = False  # LOW resists horns/traffic bursts interrupting the AI
+    prefix_padding_ms: int = 200  # Protects first consonant/syllable from clipping
 
     def __post_init__(self) -> None:
         if self.silence_duration_ms < 0:
             raise ValueError(f"silence_duration_ms must be >= 0, got {self.silence_duration_ms}")
+        if self.prefix_padding_ms < 0:
+            raise ValueError(f"prefix_padding_ms must be >= 0, got {self.prefix_padding_ms}")
 
 
 @dataclass(frozen=True)
@@ -100,7 +104,7 @@ class SessionConfig:
     output_audio: AudioFormat = field(default_factory=lambda: AudioFormat(sample_rate=24000, channels=1))
     vad: VadConfig = field(default_factory=VadConfig)
     tools: list[ToolDef] = field(default_factory=list)
-    max_duration_sec: float = 120.0
+    max_duration_sec: float = 300.0
     connect_timeout_sec: float = 10.0
     max_pacer_frames: int = 0  # 0 = unlimited; >0 drops oldest frames on overflow
     silence_timeout_sec: float = 0.0  # 0 = disabled
@@ -108,7 +112,8 @@ class SessionConfig:
         "The caller has been silent. Politely ask in one short sentence if they can still hear you."
     )
     max_silence_nudges: int = 1
-    silence_energy_threshold: int = 200  # int16 peak amplitude to count as speech
+    silence_energy_threshold: int = 200  # int16 RMS amplitude to count as speech
+    highpass_cutoff_hz: float = 90.0  # 0 ms delay IIR HPF (0 = disabled)
     enable_transcription: bool = True
     thinking_minimal: bool = True
     pace_output: bool = True
@@ -128,6 +133,8 @@ class SessionConfig:
             raise ValueError(
                 f"silence_energy_threshold must be >= 0, got {self.silence_energy_threshold}"
             )
+        if self.highpass_cutoff_hz < 0:
+            raise ValueError(f"highpass_cutoff_hz must be >= 0, got {self.highpass_cutoff_hz}")
 
     @classmethod
     def from_env(
@@ -151,6 +158,8 @@ class SessionConfig:
         vad_cfg = VadConfig(
             silence_duration_ms=_env_int("VAD_SILENCE_DURATION_MS", 250),
             high_end_sensitivity=_env_bool("VAD_HIGH_END_SENSITIVITY", True),
+            high_start_sensitivity=_env_bool("VAD_HIGH_START_SENSITIVITY", False),
+            prefix_padding_ms=_env_int("VAD_PREFIX_PADDING_MS", 200),
         )
         return cls(
             provider=_env_str("VOICE_PROVIDER", "gemini_live"),
@@ -165,7 +174,7 @@ class SessionConfig:
             output_audio=out_fmt,
             vad=vad_cfg,
             tools=list(tools) if tools else [],
-            max_duration_sec=_env_float("MAX_DURATION_SEC", 120.0),
+            max_duration_sec=_env_float("MAX_DURATION_SEC", 300.0),
             connect_timeout_sec=_env_float("CONNECT_TIMEOUT_SEC", 10.0),
             max_pacer_frames=_env_int("MAX_PACER_FRAMES", 0),
             silence_timeout_sec=_env_float("SILENCE_TIMEOUT_SEC", 0.0),
@@ -175,6 +184,7 @@ class SessionConfig:
             ),
             max_silence_nudges=_env_int("MAX_SILENCE_NUDGES", 1),
             silence_energy_threshold=_env_int("SILENCE_ENERGY_THRESHOLD", 200),
+            highpass_cutoff_hz=_env_float("HIGHPASS_CUTOFF_HZ", 90.0),
             enable_transcription=_env_bool("ENABLE_TRANSCRIPTION", True),
             thinking_minimal=_env_bool("THINKING_MINIMAL", True),
             pace_output=_env_bool("PACE_OUTPUT", True),

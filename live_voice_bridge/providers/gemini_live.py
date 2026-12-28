@@ -47,7 +47,12 @@ class GeminiLiveProvider(AIProvider):
                 }
             ]
 
-        vad_sensitivity = (
+        vad_start_sensitivity = (
+            types.StartSensitivity.START_SENSITIVITY_HIGH
+            if self._config.vad.high_start_sensitivity
+            else types.StartSensitivity.START_SENSITIVITY_LOW
+        )
+        vad_end_sensitivity = (
             types.EndSensitivity.END_SENSITIVITY_HIGH
             if self._config.vad.high_end_sensitivity
             else types.EndSensitivity.END_SENSITIVITY_LOW
@@ -73,7 +78,9 @@ class GeminiLiveProvider(AIProvider):
             ),
             realtime_input_config=types.RealtimeInputConfig(
                 automatic_activity_detection=types.AutomaticActivityDetection(
-                    end_of_speech_sensitivity=vad_sensitivity,
+                    start_of_speech_sensitivity=vad_start_sensitivity,
+                    end_of_speech_sensitivity=vad_end_sensitivity,
+                    prefix_padding_ms=self._config.vad.prefix_padding_ms,
                     silence_duration_ms=self._config.vad.silence_duration_ms,
                 )
             ),

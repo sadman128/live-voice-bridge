@@ -1,11 +1,10 @@
 import asyncio
 import inspect
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
-import numpy as np
-
+from .audio.filters import AudioFilter, FilterChain, HighPassFilter, rms_energy
 from .audio.pacer import FramePacer
 from .audio.resampler import convert_pcm16
 from .config import SessionConfig, SessionMetrics
@@ -22,16 +21,10 @@ ErrorCallback = Callable[[Exception], Any]
 
 
 def _has_voice_energy(pcm_bytes: bytes, threshold: int) -> bool:
-    """Return True if any PCM16 sample exceeds the peak amplitude threshold."""
+    """Return True if PCM16 RMS amplitude meets the threshold (resists single spikes)."""
     if threshold <= 0:
         return True
-    usable = (len(pcm_bytes) // 2) * 2
-    if usable == 0:
-        return False
-    samples = np.frombuffer(pcm_bytes[:usable], dtype=np.int16)
-    if samples.size == 0:
-        return False
-    return int(np.max(np.abs(samples))) >= threshold
+    return rms_energy(pcm_bytes) >= threshold
 
 
 async def _maybe_await(result: Any) -> Any:
@@ -54,6 +47,7 @@ class VoiceSession:
         config: SessionConfig,
         *,
         provider: AIProvider | None = None,
+        audio_filters: Sequence[AudioFilter] | None = None,
         on_audio: AudioCallback,
         on_interrupt: InterruptCallback | None = None,
         on_transcript: TranscriptCallback | None = None,
@@ -71,6 +65,13 @@ class VoiceSession:
         self._on_record_frame = on_record_frame
         self._on_end = on_end
         self._on_error = on_error
+
+        filters: list[AudioFilter] = []
+        if config.highpass_cutoff_hz > 0:
+            filters.append(HighPassFilter(config.highpass_cutoff_hz))
+        if audio_filters:
+            filters.extend(audio_filters)
+        self._filter_chain = FilterChain(filters)
 
         self._pacer = FramePacer(
             config.output_audio.frame_bytes,
@@ -133,11 +134,24 @@ class VoiceSession:
         """Feed live PCM16 audio from any source (mic, Asterisk, Discord, WebRTC)."""
         if self._stop.is_set() or not pcm_bytes:
             return
-        if _has_voice_energy(pcm_bytes, self.config.silence_energy_threshold):
-            self._touch_activity(reset_nudges=True)
         await self._record("in", pcm_bytes)
+        processed = pcm_bytes
+        if self._filter_chain:
+            try:
+                processed = self._filter_chain.process(
+                    pcm_bytes,
+                    sample_rate=self.config.input_audio.sample_rate,
+                    channels=self.config.input_audio.channels,
+                )
+            except Exception as exc:
+                await self._emit_error(exc)
+                processed = pcm_bytes
+        if not processed or self._stop.is_set():
+            return
+        if _has_voice_energy(processed, self.config.silence_energy_threshold):
+            self._touch_activity(reset_nudges=True)
         converted = convert_pcm16(
-            pcm_bytes,
+            processed,
             src_rate=self.config.input_audio.sample_rate,
             dst_rate=self._provider.input_sample_rate,
             src_channels=self.config.input_audio.channels,
@@ -185,6 +199,7 @@ class VoiceSession:
         )
         self._stop.set()
         self._pacer.clear()
+        self._filter_chain.reset()
 
         current = asyncio.current_task()
         to_cancel = [t for t in self._tasks if t is not current]

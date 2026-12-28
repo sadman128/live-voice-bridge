@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-from live_voice_bridge import AudioFormat, SessionConfig, SessionMetrics, VoiceSession
+from live_voice_bridge import AudioFilter, AudioFormat, SessionConfig, SessionMetrics, VoiceSession
 from live_voice_bridge.providers.base import AIProvider, ProviderEvent
 from live_voice_bridge.providers.gemini_live import GeminiLiveProvider
 
@@ -371,6 +371,74 @@ class TestVoiceSessionSimulations(unittest.IsolatedAsyncioTestCase):
         p._session = EmptyFakeSession()
         events = [e async for e in p.events()]
         self.assertEqual(events, [])
+
+    async def test_inline_audio_filter_and_error_fallback(self) -> None:
+        class DoubleFilter(AudioFilter):
+            def process(self, pcm_bytes: bytes, sample_rate: int, channels: int = 1) -> bytes:
+                import numpy as np
+                arr = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.int32) * 2
+                return np.clip(arr, -32768, 32767).astype(np.int16).tobytes()
+
+        class BrokenFilter(AudioFilter):
+            def process(self, pcm_bytes: bytes, sample_rate: int, channels: int = 1) -> bytes:
+                raise RuntimeError("filter boom")
+
+        # Valid filter runs transparently inside push_audio()
+        p1 = MockAIProvider()
+        recorded_raw: list[bytes] = []
+        s1 = VoiceSession(
+            SessionConfig(
+                input_audio=AudioFormat(16000, 1, 20),
+                highpass_cutoff_hz=0.0,
+            ),
+            provider=p1,
+            audio_filters=[DoubleFilter()],
+            on_audio=lambda _: None,
+            on_record_frame=lambda d, b: recorded_raw.append(b) if d == "in" else None,
+        )
+        raw = struct.pack("<4h", 100, -100, 200, -200)
+        async with s1:
+            await s1.push_audio(raw)
+        # Raw recording stays untouched; provider receives filtered audio
+        self.assertEqual(recorded_raw[0], raw)
+        self.assertEqual(struct.unpack("<4h", p1.sent_audio[0]), (200, -200, 400, -400))
+
+        # Crashing filter emits on_error and falls back cleanly without killing the call
+        p2 = MockAIProvider()
+        errors: list[Exception] = []
+        s2 = VoiceSession(
+            SessionConfig(input_audio=AudioFormat(16000, 1, 20), highpass_cutoff_hz=0.0),
+            provider=p2,
+            audio_filters=[BrokenFilter()],
+            on_audio=lambda _: None,
+            on_error=errors.append,
+        )
+        async with s2:
+            await s2.push_audio(raw)
+            self.assertFalse(s2.is_closed)
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(p2.sent_audio[0], raw)
+
+    async def test_silence_watchdog_ignores_single_horn_spike(self) -> None:
+        provider = MockAIProvider()
+        session = VoiceSession(
+            SessionConfig(
+                silence_timeout_sec=0.07,
+                max_silence_nudges=0,
+                silence_energy_threshold=200,
+                highpass_cutoff_hz=0.0,
+                max_duration_sec=5.0,
+            ),
+            provider=provider,
+            on_audio=lambda _: None,
+        )
+        spike_vals = [0] * 160
+        spike_vals[5] = 2000  # High peak, low RMS (~158 < 200)
+        spike_frame = struct.pack("<160h", *spike_vals)
+        await session.start()
+        await session.push_audio(spike_frame)
+        await asyncio.wait_for(session.wait_until_closed(), timeout=1.0)
+        self.assertEqual(session.metrics.end_reason, "silence_timeout")
 
 
 class TestAudioSocketLoopbackSimulation(unittest.IsolatedAsyncioTestCase):

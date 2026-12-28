@@ -1,3 +1,4 @@
+from .audio.filters import AudioFilter, HighPassFilter
 from .config import (
     AudioFormat,
     SessionConfig,
@@ -8,7 +9,9 @@ from .config import (
 from .session import VoiceSession
 
 __all__ = [
+    "AudioFilter",
     "AudioFormat",
+    "HighPassFilter",
     "SessionConfig",
     "SessionMetrics",
     "ToolDef",
