@@ -267,6 +267,35 @@ class TestVoiceSessionSimulations(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(end_count, 1)
 
+    async def test_cancelled_first_closer_does_not_deadlock(self) -> None:
+        provider = MockAIProvider()
+        end_count = 0
+
+        async def slow_on_end(_: str, __: SessionMetrics) -> None:
+            nonlocal end_count
+            await asyncio.sleep(0.06)
+            end_count += 1
+
+        session = VoiceSession(
+            SessionConfig(),
+            provider=provider,
+            on_audio=lambda _: None,
+            on_end=slow_on_end,
+        )
+        await session.start()
+
+        # Simulate soft_hangup() starting close() and being cancelled mid-teardown
+        first_closer = asyncio.create_task(session.close("tool_end_call"))
+        await asyncio.sleep(0.01)
+        first_closer.cancel()
+        await asyncio.gather(first_closer, return_exceptions=True)
+
+        # Second caller (e.g. finally block on TCP disconnect) must NOT deadlock
+        await asyncio.wait_for(session.close("tcp_disconnect"), timeout=1.0)
+        self.assertEqual(end_count, 1)
+        self.assertTrue(provider.closed)
+        self.assertEqual(session.metrics.end_reason, "tool_end_call")
+
     async def test_max_duration_guard(self) -> None:
         provider = MockAIProvider()
         session = VoiceSession(

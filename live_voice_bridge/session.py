@@ -79,6 +79,7 @@ class VoiceSession:
         )
         self._stop = asyncio.Event()
         self._close_done = asyncio.Event()
+        self._close_task: asyncio.Task[None] | None = None
         self._tasks: list[asyncio.Task[None]] = []
         self._started_at = 0.0
         self._last_activity_at = 0.0
@@ -186,39 +187,52 @@ class VoiceSession:
         return self._stop.is_set()
 
     async def close(self, reason: str = "closed") -> None:
-        """Idempotently stop all tasks, close the provider, and emit on_end once."""
-        if self._closing:
-            if asyncio.current_task() not in self._tasks:
-                await self._close_done.wait()
+        """Idempotently stop all tasks, close the provider, and emit on_end once.
+
+        Runs cleanup inside a shielded task so even if the first caller of
+        ``close()`` is cancelled mid-teardown (e.g. a hangup timer cancelled by a
+        TCP disconnect handler), ``_on_end`` still runs and concurrent callers
+        never deadlock waiting on ``_close_done``.
+        """
+        if self._close_task is None:
+            self._closing = True
+            self._close_task = asyncio.create_task(
+                self._do_close(reason),
+                name="live_voice_bridge.close",
+            )
+        if asyncio.current_task() is self._close_task:
             return
-        self._closing = True
-        self.metrics.end_reason = reason
-        self.metrics.dropped_frames = self._pacer.dropped_frames
-        self.metrics.duration_sec = (
-            round(time.monotonic() - self._started_at, 3) if self._started_at else 0.0
-        )
-        self._stop.set()
-        self._pacer.clear()
-        self._filter_chain.reset()
+        await asyncio.shield(self._close_task)
 
-        current = asyncio.current_task()
-        to_cancel = [t for t in self._tasks if t is not current]
-        self._tasks.clear()
-        for task in to_cancel:
-            task.cancel()
-        if to_cancel:
-            await asyncio.gather(*to_cancel, return_exceptions=True)
-
+    async def _do_close(self, reason: str) -> None:
         try:
-            await self._provider.close()
-        except Exception:
-            pass
+            self.metrics.end_reason = reason
+            self.metrics.dropped_frames = self._pacer.dropped_frames
+            self.metrics.duration_sec = (
+                round(time.monotonic() - self._started_at, 3) if self._started_at else 0.0
+            )
+            self._stop.set()
+            self._pacer.clear()
+            self._filter_chain.reset()
 
-        try:
-            if self._on_end:
-                await _maybe_await(self._on_end(reason, self.metrics))
-        except Exception as exc:
-            await self._emit_error(exc)
+            current = asyncio.current_task()
+            to_cancel = [t for t in self._tasks if t is not current]
+            self._tasks.clear()
+            for task in to_cancel:
+                task.cancel()
+            if to_cancel:
+                await asyncio.gather(*to_cancel, return_exceptions=True)
+
+            try:
+                await self._provider.close()
+            except Exception:
+                pass
+
+            try:
+                if self._on_end:
+                    await _maybe_await(self._on_end(reason, self.metrics))
+            except Exception as exc:
+                await self._emit_error(exc)
         finally:
             self._close_done.set()
 
